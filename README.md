@@ -65,3 +65,106 @@ How it works:
 - [`public/manifest.webmanifest`](public/manifest.webmanifest) and [`public/icons/`](public/icons/) make the app installable.
 
 Service workers only run on **HTTPS** (Vercel and Cloud Run) or `localhost`. Opening the dev server by IP on your Wi-Fi (`http://192.168…`) works, but without install or offline support.
+
+## Run locally
+```bash
+npm install
+npm start            # http://localhost:3000  (PORT=xxxx to change)
+npm test             # all test suites (see "Tests" below)
+```
+To try it alone, open several browser windows, using an incognito window for each extra player (one window is the GM).
+For friends on the same Wi-Fi, use `http://<your-computer-ip>:3000`. For friends elsewhere, use a tunnel (`cloudflared tunnel --url http://localhost:3000`) or deploy.
+
+## Game content
+Words, cards, questions and challenges are plain files in [`server/data/`](server/data/). There is no database.
+See [server/data/README.md](server/data/README.md) for the formats.
+On GCP, rooms and scores live in memory only, so a server restart clears them. On Vercel they live in Redis for 12 hours.
+
+## Choosing the infrastructure: `IS_GCP`
+The game logic ([`server/core/`](server/core/) and [`server/games/`](server/games/)) is shared, and both setups use Socket.IO. What differs is where rooms live:
+
+| `IS_GCP` | Used on | How it works | Needs |
+|---|---|---|---|
+| `true` | Cloud Run and local (`npm start`) | One long-running server: rooms in memory, timers on the server | nothing |
+| `false` | Vercel | Socket.IO on Vercel's own WebSockets ([`api/socket.js`](api/socket.js)). Rooms are in Redis, and Redis also links Vercel's function instances so every player gets live updates. Phones send a "tick" when a countdown ends. | `REDIS_URL` |
+
+`npm start` and [`cloudbuild.yaml`](cloudbuild.yaml) both set `IS_GCP=true`. If it is unset, it is `false` on Vercel and `true` everywhere else.
+The browser asks `/api/config` how to connect, so nothing in the client needs changing.
+
+All settings are listed in [`.env.example`](.env.example). Copy it to `.env` for local runs (`.env` is git-ignored and never deployed).
+
+Run either setup locally:
+```bash
+npm run start:gcp      # same as npm start: rooms in memory, nothing else needed
+npm run start:vercel   # the Vercel setup; needs REDIS_URL in .env (a local redis-server works)
+```
+
+Tests:
+```bash
+npm run smoke          # all six games, GCP setup
+npm run smoke:vercel   # the same 186 checks on the Vercel setup: two server processes ("instances")
+                       # sharing a local Redis (redis://127.0.0.1:6379), players split between them
+npm run test:vercel    # the Vercel request logic with in-memory fakes (no Redis needed)
+npm run test:local     # GM-only mode: runs the browser bundle in a sandbox and plays through it
+npm test               # test:local + test:vercel + smoke
+```
+
+## Deploy to Vercel
+WebSockets run on Vercel Functions (Fluid compute, on by default for new projects). The only extra piece is a Redis store, which Vercel can create and connect for you.
+
+**One-time setup** (needs the [Vercel CLI](https://vercel.com/docs/cli): `npm i -g vercel`):
+```bash
+npm run setup:vercel   # vercel link → vercel install upstash → vercel env pull .env
+```
+This links the folder to a Vercel project, creates a free Upstash Redis database and connects it to the project, so `REDIS_URL` is set automatically. It also copies the variables into your local `.env`.
+If you prefer the dashboard: **Project → Storage → Create Database → Upstash Redis** (or **Redis**), then connect it to the project.
+
+**Without Redis** the site still deploys and works, in **🧑‍⚖️ GM only** mode: the home screen hides Join and Create and offers only GM only. Connect Redis and redeploy, and online rooms appear, so you can deploy first and add Redis later.
+
+The app needs a TCP connection string in `REDIS_URL` (or `KV_URL`), starting `rediss://`. If the integration only added `KV_REST_API_URL` / `KV_REST_API_TOKEN`, copy the database's `rediss://` URL from the Upstash console into a `REDIS_URL` variable.
+
+**Deploy:** `vercel --prod` (or push to the linked Git repo). Leave `IS_GCP` unset. Then open `https://<your-app>/api/config`: it should show `"serverless":true`.
+
+Notes:
+- Vercel can't create the database from `vercel.json`. Storage is a Marketplace integration, so it's the one-time step above.
+- Vercel closes each WebSocket when the function reaches its `maxDuration`: 300 s on Hobby (set in [`vercel.json`](vercel.json)), up to 800 s on Pro. Phones reconnect within about a second and keep their seat. Rooms are in Redis, so nothing is lost.
+- Each player's socket joins only its own private Socket.IO room (`wgh:<ROOM>:<playerId>`), so secrets such as the spy's word only go to the right phone.
+- Each change takes a short Redis lock on the room, so simultaneous taps never overwrite each other.
+- Rooms expire from Redis 12 hours after the last change. Upstash's free tier covers casual game nights.
+
+## Deploy to Google Cloud Run
+[`cloudbuild.yaml`](cloudbuild.yaml) runs four steps in a single project and region:
+1. **build** the image, tagged with the build ID
+2. **push** the image to Artifact Registry
+3. **deploy** it to Cloud Run as a new revision that gets no traffic yet
+4. **traffic**: move 100% of traffic to the new revision
+
+If the new revision fails to start, the build stops at step 3 and the previous revision keeps serving players.
+
+### One-time setup
+```bash
+PROJECT=my-project REGION=europe-west1
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com --project=$PROJECT
+gcloud artifacts repositories create games --repository-format=docker --location=$REGION --project=$PROJECT
+
+# Let Cloud Build deploy. Grant these to the service account your builds run as.
+# Recent projects use the Compute Engine default SA; older projects use <number>@cloudbuild.gserviceaccount.com.
+SA="$(gcloud projects describe $PROJECT --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
+for ROLE in roles/run.admin roles/iam.serviceAccountUser roles/artifactregistry.writer roles/logging.logWriter; do
+  gcloud projects add-iam-policy-binding $PROJECT --member="serviceAccount:$SA" --role=$ROLE
+done
+```
+
+### Deploy
+```bash
+gcloud builds submit --project=$PROJECT --config cloudbuild.yaml \
+  --substitutions=_PROJECT_ID=$PROJECT,_REGION=$REGION
+```
+Optional substitutions: `_REPO` (default `games`) and `_SERVICE` (default `word-game-house`).
+On a Cloud Build trigger, set the same values under the trigger's substitution variables.
+
+### Why the Cloud Run flags
+- `--timeout=3600`: a WebSocket connection is cut after the request timeout (60 min max). Socket.IO reconnects automatically, and the player keeps their seat.
+- `--max-instances=1`: rooms live in one server's memory, so every player has to reach the same instance.
+- `--min-instances=1`: stops Cloud Run from shutting the instance down when idle, which would wipe the rooms. This keeps one small instance running all the time.
+- `--session-affinity` and `--concurrency=250`: each open socket counts as a request in progress.

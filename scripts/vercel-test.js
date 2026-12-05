@@ -35,6 +35,22 @@ async function main() {
 
   ok(config().transport === 'socket' && config().serverless && config().socketPath === '/api/socket/socket.io' && config().catalog.length === 6, 'config: Socket.IO on /api/socket + 6 games');
 
+  // ----- no Redis → no rooms: the page offers GM-only mode only -----
+  {
+    const saved = { STORE: process.env.STORE, REDIS_URL: process.env.REDIS_URL, KV_URL: process.env.KV_URL };
+    delete process.env.STORE;
+    delete process.env.REDIS_URL;
+    delete process.env.KV_URL;
+    const off = config();
+    ok(off.transport === 'none' && off.reason && off.catalog.length === 6 && !off.socketPath, 'no Redis: config says rooms are off (GM only)');
+    process.env.REDIS_URL = 'redis://example:6379';
+    ok(config().transport === 'socket', 'with REDIS_URL: rooms are on');
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+
   // ----- create / join -----
   const GM = id('gm');
   const created = await call(GM, 'create', { name: 'Gina' });

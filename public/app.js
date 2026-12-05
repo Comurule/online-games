@@ -42,6 +42,7 @@
   /** Set once /api/config says how to connect (GCP server or Vercel's WebSockets). */
   let transport = null;
   let serverDown = false; // true while /api/config can't be reached (offline, or the server is down)
+  let roomsOff = ''; // set when the server has no rooms (Vercel without Redis): only GM-only mode is offered
   const offline = () => serverDown || !navigator.onLine;
   let transportReady;
   const ready = new Promise((r) => (transportReady = r));
@@ -61,6 +62,7 @@
 
   async function emit(event, payload) {
     if (local) return local.emit(event, payload || {});
+    if (roomsOff) return { ok: false, error: `${roomsOff} Use 🧑‍⚖️ GM only.` };
     if (!transport && offline()) {
       return { ok: false, error: 'You’re offline. Rooms need a connection, but 🧑‍⚖️ GM only works offline.' };
     }
@@ -277,6 +279,15 @@
       if (!local) ui.homeError = '';
     }
     catalog = cfg.catalog || [];
+    if (cfg.transport === 'none') {
+      // No online rooms on this server (e.g. Vercel without Redis): GM-only mode only.
+      roomsOff = cfg.reason || 'Online rooms aren’t available here.';
+      saveRoom(null);
+      resuming = false;
+      connected = true;
+      transportReady();
+      return render();
+    }
     try {
       transport = await socketTransport(cfg);
     } catch (err) {
@@ -555,7 +566,7 @@
       <div class="hero">
         <div class="logo">🎲</div>
         <h1>Word Game House</h1>
-        <p>Party word games for friends. Everyone plays on their own phone.</p>
+        <p>${roomsOff ? 'Party word games for friends, run from the game master’s phone.' : 'Party word games for friends. Everyone plays on their own phone.'}</p>
       </div>
       ${
         offline()
@@ -569,7 +580,10 @@
           <label for="name">Your name</label>
           <input id="name" data-keep="name" maxlength="20" autocomplete="nickname" placeholder="e.g. Ada" value="${esc(name)}">
         </div>
-        <form data-form="join" class="stack">
+        ${
+          roomsOff
+            ? ''
+            : `<form data-form="join" class="stack">
           <label for="code">Room code</label>
           <div class="row">
             <input id="code" class="code grow" data-keep="code" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="ABCD" value="${esc(code)}">
@@ -577,9 +591,11 @@
           </div>
         </form>
         <div class="divider">or</div>
-        <button class="big" data-click="create">✨ Create a new room</button>
-        <button class="big ghost" data-click="local">🧑‍⚖️ GM only: just this phone</button>
-        <p class="muted small center" style="margin:0">No room code and no phones for the players: you add their names and run every game out loud from this device.</p>
+        <button class="big" data-click="create">✨ Create a new room</button>`
+        }
+        <button class="big ${roomsOff ? 'primary' : 'ghost'}" data-click="local">🧑‍⚖️ ${roomsOff ? 'Start: GM only' : 'GM only: just this phone'}</button>
+        <p class="muted small center" style="margin:0">${roomsOff ? 'You’re the game master: add' : 'No room code and no phones for the players: you add'} the players’ names and run every game out loud from this device.</p>
+        ${roomsOff ? `<p class="muted small center" style="margin:0">ℹ️ ${esc(roomsOff)} Rooms where everyone plays on their own phone will appear here once they are.</p>` : ''}
         <div class="error" data-error="home">${esc(ui.homeError)}</div>
       </div>
       <p class="center muted small" style="margin-top:16px">Games: ${catalog.map((g) => `${g.emoji} ${esc(g.name)}`).join(' · ')}</p>

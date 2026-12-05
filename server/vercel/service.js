@@ -16,6 +16,7 @@ const { Room, newRoomDoc, randomCode, catalog } = require('../core/room');
 const { handle, ROOM_EVENTS, validId } = require('../core/engine');
 const { getStore, withLock } = require('./store');
 const { getPublisher } = require('./publish');
+const { redisUrl } = require('./redis');
 
 const ONLINE_MS = 45 * 1000; // a player is "online" if we heard from them in the last 45 s
 
@@ -149,9 +150,19 @@ async function rpc(body) {
 /** Path the Socket.IO server listens on (api/socket.js → /api/socket, plus Socket.IO's own /socket.io). */
 const SOCKET_PATH = '/api/socket/socket.io';
 
-/** What the browser needs to connect: Socket.IO on Vercel's WebSockets, with client ticks and heartbeats. */
+/** Rooms need Redis (or the in-memory store, for tests and local runs). */
+const roomsAvailable = () => Boolean(redisUrl()) || process.env.STORE === 'memory';
+
+/**
+ * What the browser needs to connect: Socket.IO on Vercel's WebSockets, with client
+ * ticks and heartbeats. Without Redis there are no rooms: transport 'none' tells the
+ * page to offer only GM-only mode (which runs in the browser and needs no server).
+ */
 function config() {
+  if (!roomsAvailable()) {
+    return { transport: 'none', reason: 'Online rooms aren’t set up on this server yet.', catalog: catalog() };
+  }
   return { transport: 'socket', socketPath: SOCKET_PATH, serverless: true, catalog: catalog() };
 }
 
-module.exports = { rpc, config, HttpError, ONLINE_MS, SOCKET_PATH };
+module.exports = { rpc, config, roomsAvailable, HttpError, ONLINE_MS, SOCKET_PATH };

@@ -11,7 +11,7 @@
  */
 
 const { Server } = require('socket.io');
-const { rpc, SOCKET_PATH } = require('./service');
+const { rpc, roomsAvailable, SOCKET_PATH } = require('./service');
 const { channelName, ioPublisher, _setPublisher } = require('./publish');
 const { getRedis, redisUrl } = require('./redis');
 
@@ -25,7 +25,9 @@ function attach(server) {
     pingTimeout: 20000,
   });
 
-  if (redisUrl() && process.env.PUBLISH !== 'memory') {
+  if (!roomsAvailable()) {
+    console.warn('[rooms] No REDIS_URL: online rooms are off. Only GM-only mode is available.');
+  } else if (redisUrl() && process.env.PUBLISH !== 'memory') {
     // Deliver what any instance publishes to the sockets connected to this one.
     const { createAdapter } = require('@socket.io/redis-adapter');
     const pub = getRedis();
@@ -33,8 +35,10 @@ function attach(server) {
     sub.on('error', (err) => console.error('[redis sub]', err.message));
     io.adapter(createAdapter(pub, sub));
   } else if (process.env.PUBLISH !== 'memory') {
-    _setPublisher(ioPublisher(io)); // single process: publish straight to local sockets
+    _setPublisher(ioPublisher(io)); // single process (STORE=memory): publish straight to local sockets
   }
+
+  io.use((_socket, next) => (roomsAvailable() ? next() : next(new Error('Online rooms aren’t set up on this server'))));
 
   io.on('connection', (socket) => {
     socket.onAny(async (event, payload, ack) => {

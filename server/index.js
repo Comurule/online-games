@@ -194,7 +194,7 @@ setInterval(() => {
 }, 5 * 60 * 1000).unref();
 
 server.listen(PORT, () =>
-  console.log(`Word Game House listening on http://localhost:${PORT} (${IS_GCP ? 'GCP setup: rooms in memory' : 'Vercel setup: rooms in Redis'})`)
+  console.log(`Word Game House listening on http://localhost:${PORT} (${IS_GCP ? 'GCP setup: rooms in memory' : require('./vercel/service').roomsAvailable() ? 'Vercel setup: rooms in Redis' : 'Vercel setup without Redis: GM only'})`)
 );
 
 function shutdown() {
