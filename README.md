@@ -26,8 +26,8 @@ don't vote, and don't count toward a game's minimum number of players. The GM is
 - The GM role can be passed to another player between games (player list → ⋯). If the GM leaves during a game, the game stops,
   so the new GM never sees secrets from a round they were playing in.
 
-## Online vs offline mode
-The GM picks the mode in the lobby between games:
+## Play modes
+There are three ways to play. On the home screen, **✨ Create a new room** gives the first two, and the GM switches between them in the lobby. **🧑‍⚖️ GM only** is a separate button.
 - **📱 Online:** everyone plays on their own phone (typing words, voting, tapping turns).
 - **🗣 Offline (in person):** everyone plays out loud and the **GM's device runs the game**. Players' phones only watch: whose turn it is,
   the timer, results and totals, plus their own secret where a game needs one.
@@ -41,53 +41,27 @@ The GM picks the mode in the lobby between games:
 | One-Word Story | Players say one word each and the GM types it in. The room picks the funniest story out loud and the GM crowns it. |
 | Hot Seat | Questions are asked out loud. The GM starts each seat and records a challenge, chosen or forced. Phones still suggest questions. |
 
-## Run locally
-```bash
-npm install
-npm start            # http://localhost:3000  (PORT=xxxx to change)
-npm run smoke        # automated end-to-end test of all six games (a GM + 4 simulated players)
-```
-To try it alone, open several browser windows, using an incognito window for each extra player (one window is the GM).
-For friends on the same Wi-Fi, use `http://<your-computer-ip>:3000`. For friends elsewhere, use a tunnel (`cloudflared tunnel --url http://localhost:3000`) or deploy.
+### 🧑‍⚖️ GM only (just the GM's phone)
+Nobody else needs a phone and nothing goes online: no room code, no sockets, no server calls during play.
+- The GM adds the players by name in the lobby.
+- The games play exactly like the offline versions above, run from the GM's device.
+- When a player needs their own screen (to see the spy card, or to type a Who Said That? confession), the GM taps their name under **📱 Show a player their screen**. A cover screen asks for the phone to be handed over. The player sees only their own view, then taps **✋ Done**. A second cover keeps the GM's screen, with all its secrets, hidden until the GM takes the phone back.
+- The room is saved in the browser (localStorage), so a refresh or a closed tab picks up where it left off. **End session** deletes it.
+- Once the page has loaded, the game keeps working with no connection at all.
 
-## Game content
-Words, cards, questions and challenges are plain files in [`server/data/`](server/data/). There is no database.
-See [server/data/README.md](server/data/README.md) for the formats.
-Rooms and scores live in memory only, so a server restart clears them.
+How it works: [`server/local-bundle.js`](server/local-bundle.js) packs the same rules code the servers run ([`server/core/`](server/core/) and [`server/games/`](server/games/)) and the content files into `public/local/` for the browser. It runs on every server start, in the Docker build and as Vercel's build command (`npm run build` does it by hand). `public/local/` is generated, so it isn't committed.
 
-## Deploy to Google Cloud Run
-[`cloudbuild.yaml`](cloudbuild.yaml) runs four steps in a single project and region:
-1. **build** the image, tagged with the build ID
-2. **push** the image to Artifact Registry
-3. **deploy** it to Cloud Run as a new revision that gets no traffic yet
-4. **traffic**: move 100% of traffic to the new revision
+### 📲 Install it (works offline)
+The site is an installable app (PWA):
+- **Android / Chrome / Edge:** tap **📲 Install the app** on the home screen, or use the browser's menu → *Install app*.
+- **iPhone / iPad (Safari):** tap **Share → Add to Home Screen**.
 
-If the new revision fails to start, the build stops at step 3 and the previous revision keeps serving players.
+Once installed (or just visited once), it opens with no connection. Rooms need the server, so the home screen then says so, but **🧑‍⚖️ GM only works fully offline**: all six games, the cards and the Last Letter dictionary are stored on the phone.
 
-### One-time setup
-```bash
-PROJECT=my-project REGION=europe-west1
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com --project=$PROJECT
-gcloud artifacts repositories create games --repository-format=docker --location=$REGION --project=$PROJECT
+How it works:
+- [`public/sw.js`](public/sw.js) is a service worker. It caches the app and GM-only mode's files when the page is first opened.
+- It is network-first: when online you always get the latest version, so there's nothing to bump when you deploy.
+- Live rooms (`/api`, Socket.IO) are never cached.
+- [`public/manifest.webmanifest`](public/manifest.webmanifest) and [`public/icons/`](public/icons/) make the app installable.
 
-# Let Cloud Build deploy. Grant these to the service account your builds run as.
-# Recent projects use the Compute Engine default SA; older projects use <number>@cloudbuild.gserviceaccount.com.
-SA="$(gcloud projects describe $PROJECT --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
-for ROLE in roles/run.admin roles/iam.serviceAccountUser roles/artifactregistry.writer roles/logging.logWriter; do
-  gcloud projects add-iam-policy-binding $PROJECT --member="serviceAccount:$SA" --role=$ROLE
-done
-```
-
-### Deploy
-```bash
-gcloud builds submit --project=$PROJECT --config cloudbuild.yaml \
-  --substitutions=_PROJECT_ID=$PROJECT,_REGION=$REGION
-```
-Optional substitutions: `_REPO` (default `games`) and `_SERVICE` (default `word-game-house`).
-On a Cloud Build trigger, set the same values under the trigger's substitution variables.
-
-### Why the Cloud Run flags
-- `--timeout=3600`: a WebSocket connection is cut after the request timeout (60 min max). Socket.IO reconnects automatically, and the player keeps their seat.
-- `--max-instances=1`: rooms live in one server's memory, so every player has to reach the same instance.
-- `--min-instances=1`: stops Cloud Run from shutting the instance down when idle, which would wipe the rooms. This keeps one small instance running all the time.
-- `--session-affinity` and `--concurrency=250`: each open socket counts as a request in progress.
+Service workers only run on **HTTPS** (Vercel and Cloud Run) or `localhost`. Opening the dev server by IP on your Wi-Fi (`http://192.168…`) works, but without install or offline support.

@@ -1,0 +1,32 @@
+{
+  "name": "word-game-house",
+  "version": "1.0.0",
+  "description": "Party word games for friends: rooms, secret roles, timers.",
+  "main": "server/index.js",
+  "private": true,
+  "scripts": {
+    "start": "npm run start:gcp",
+    "start:gcp": "IS_GCP=true node server/index.js",
+    "start:vercel": "IS_GCP=false node server/index.js",
+    "build": "node server/local-bundle.js",
+    "smoke": "node scripts/smoke.js",
+    "test:vercel": "node scripts/vercel-test.js",
+    "test": "node scripts/local-test.js && node scripts/vercel-test.js && node scripts/smoke.js",
+    "setup:vercel": "vercel link && vercel install upstash && vercel env pull .env",
+    "smoke:vercel": "SETUP=vercel node scripts/smoke.js",
+    "test:local": "node scripts/local-test.js"
+  },
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "@socket.io/redis-adapter": "^8.3.0",
+    "@socket.io/redis-emitter": "^5.1.0",
+    "express": "^4.22.3",
+    "ioredis": "^5.11.1",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}

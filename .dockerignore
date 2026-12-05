@@ -1,0 +1,11 @@
+node_modules
+npm-debug.log
+scripts
+.git
+.gitignore
+.gcloudignore
+cloudbuild.yaml
+Dockerfile
+*.md
+.env
+.env.*

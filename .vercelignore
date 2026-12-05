@@ -1,0 +1,8 @@
+node_modules
+scripts
+Dockerfile
+.dockerignore
+cloudbuild.yaml
+.gcloudignore
+.env
+.env.*

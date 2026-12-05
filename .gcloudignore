@@ -1,0 +1,7 @@
+# Files not uploaded by `gcloud builds submit`
+.git
+.gitignore
+node_modules
+npm-debug.log
+.env
+.env.*
